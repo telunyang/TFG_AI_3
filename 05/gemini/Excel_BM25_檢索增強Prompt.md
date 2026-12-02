@@ -38,7 +38,7 @@
 
 - 必須使用 `rank-bm25`（例如 `rank_bm25.BM25L`，屬於 BM25 家族，適合示範資料筆數較少的情況）和 `jieba`。中文文本用 `jieba.lcut()` 斷詞；英文以規則式抽取英文單字／數字、統一小寫（`casefold`），不要只用中文 jieba，也不要將整段英文當成一個 token。
 - **文件與使用者 query 一律使用同一個 tokenizer**。混合中英文字串如「臺灣 AI 模型」能同時得到中文詞與英文 `ai`、數字等 token；略過標點、空白與空字串，不要重複加入同一段英文 token。可以保留少量簡單的程式註解供學生理解。
-- 用 BM25 計算 query 對文件的分數，先排序取前 `TOP_K = 3` 筆，再套用**可設定的 `MIN_BM25_SCORE` 門檻**（預設可用 `0.1` 作課堂起始值）。只有分數達標**且文件至少與 query 共用一個有效 token** 才可提供給模型；不足門檻者絕不可假稱檢索成功。
+- 用 BM25 計算 query 對文件的分數，先套用有效 token 交集及**可設定的 `MIN_BM25_SCORE` 門檻**（預設可用 `0.1` 作課堂起始值），再依分數選取最多 `TOP_K = 3` 筆。只有分數達標**且文件至少與 query 共用一個有效 token** 才可提供給模型；不足門檻者絕不可假稱檢索成功。
 - **BM25 分數不是 0–1 的語意相似度機率**，也不代表保證正確，請在必要的 README 或設定註解中說明門檻應依資料集實測微調。空語料、空 query、只有 1–2 筆資料、沒有匹配結果時均不得拋出錯誤。
 - 只用達標的前幾筆文件，且用 `MAX_CONTEXT_CHARS = 4500` 等簡單限制避免把整份 Excel 全送入模型；不必做 embeddings、重排模型或複雜 RAG framework。
 
@@ -54,21 +54,21 @@
 
 ## 六、DDGS 網路搜尋、正文擷取與快取
 
-- 使用 `ddgs==9.16.1`（沿用參考開發規格的指定版本）、`requests`、`beautifulsoup4`，明列於 `requirements.txt`，保留原 Gemini SDK 與既有依賴版本。核對實際安裝相容性、DDGS 呼叫簽名及例外型別；若指定版本無法安裝，明示原因與最小修正建議，不可偷偷換版。DDGS 由 Flask 後端普通 Python 函式呼叫，不需要 Google Search Grounding、Gemini function calling、額外搜尋 API Key 或 Agent 框架。
-- 以本輪問題呼叫 `DDGS().text()` 取得多筆候選，新聞需求可用 `news()`（依實際 SDK 支援）。整理標題、摘要、URL 並去重；搜尋摘要只用於候選篩選，必須以 `requests` 擷取真正網頁正文、清理導覽列／廣告／腳本等無關內容，再切成適當段落。無法取得有效正文的登入頁、反爬頁、PDF 或 JS 空頁應略過，不得把摘要冒稱正文；本教學版不強制增加瀏覽器自動化或 PDF 解析。
+- 使用 `ddgs==9.16.1`（沿用參考開發規格的指定版本）、`requests`、`beautifulsoup4`、`playwright`，明列於 `requirements.txt`，保留原 Gemini SDK 與既有依賴版本。核對實際安裝相容性、DDGS 呼叫簽名及例外型別；若指定版本無法安裝，明示原因與最小修正建議，不可偷偷換版。DDGS 由 Flask 後端普通 Python 函式呼叫，不需要 Google Search Grounding、Gemini function calling、額外搜尋 API Key 或 Agent 框架。
+- 以本輪問題呼叫 `DDGS().text()` 取得多筆候選，新聞需求可用 `news()`（依實際 SDK 支援）。整理標題、摘要、URL 並去重；搜尋摘要只用於候選篩選，必須以 `requests` 擷取真正網頁正文、清理導覽列／廣告／腳本等無關內容，再切成適當段落。JS 空頁應依下方規範嘗試 Playwright 備援；登入頁、反爬頁及不支援的 PDF 應略過，不得把摘要冒稱正文。
 - 對有效正文段落使用第四節相同中英文 tokenizer 真正計算 BM25，搭配關鍵字覆蓋率（可選 N-gram），先在同一查詢候選集合內正規化或校準不同尺度的分數，再依相關性門檻與有效 token 交集篩選。明列計分公式及測試；不要把原始 BM25 當成百分比。相關性不等於可信度，優先採用可靠且不同來源，重複轉載不算獨立證據；不固定湊滿來源數。
-- 原始查詢失敗或合格證據不足時，可有限次使用核心關鍵字、別名或具體限定詞補查。一般聊天預設使用原始 query；對「那他後來呢？」等多輪省略問題，可由近期歷史保守補足主題，但不得把整份歷史、Excel 正文、金鑰或敏感資料傳給搜尋服務；不確定時保留原問題。補查不需要額外模型呼叫，若確有必要才使用原 Gemini 模型，並明示用途。
+- 原始查詢失敗或合格證據不足時，可有限次使用核心關鍵字、別名或具體限定詞補查。預設 auto 模式依下方進階規範選擇原始 query 或整理後的搜尋詞；對「那他後來呢？」等多輪省略問題，可由近期歷史保守補足主題，但不得把整份歷史、Excel 正文、金鑰或敏感資料傳給搜尋服務；不確定時保留原問題。補查不需要額外模型呼叫，若確有必要才使用原 Gemini 模型，並明示用途。
 - 將主要網路參數集中在 `app.py` 上方或單一設定區，以下為可調整的課堂起始值，不是服務保證：
 
 | 參數 | 預設 | 用途 |
 |---|---:|---|
 | `WEB_CANDIDATE_LIMIT` | 20 | 每輪候選上限 |
 | `WEB_MAX_SOURCES` | 8 | 最終合格網頁來源上限（可為 0） |
-| `WEB_MIN_RELEVANCE` | 0.5 | 校準後的相關性門檻 |
+| `WEB_MIN_RELEVANCE` | 0.5 | 綜合相關性門檻 |
 | `WEB_MAX_SEARCH_ROUNDS` | 2 | 搜尋輪數（包含首次） |
 | `WEB_MAX_SEARCH_ATTEMPTS` | 3 | 每個 query 總嘗試次數（包含首次） |
 | `WEB_PAGE_TIMEOUT` | 10 秒 | 單頁網路呼叫逾時設定 |
-| `WEB_DEADLINE_SECONDS` | 60 秒 | 網路檢索總時間預算，不限制 Gemini 生成 |
+| `WEB_DEADLINE_SECONDS` | 120 秒 | 網路檢索總時間預算，不限制 Gemini 生成 |
 | `MAX_WEB_CONTEXT_CHARS` | 4500 | 網路參考資料字元上限 |
 | `MAX_TOTAL_CONTEXT_CHARS` | 9000 | Excel 與網路參考資料合計上限 |
 
@@ -80,6 +80,102 @@
 
 - **強制分離錯誤邊界（實際 Ollama 專案 regression，兩版本皆適用）**：曾因 DDGS、網頁 BM25 與模型生成共用外層 `try/except`，導致檢索錯誤被誤報成模型回應失敗。必須分別處理 `excel_read`／`excel_index`／`excel_rank`、`ddgs_search`、`page_fetch`／`page_parse`、`web_rank`、`cache_read`／`cache_write`、`context_build`、`model_stream`、`history_write` 等實際階段；僅模型呼叫／串流本身的錯誤才使用 Gemini 模型回應失敗訊息，歷史寫入或 NDJSON 序列化錯誤也不得冒稱模型故障。每筆查詢、每個網址及每個來源各有失敗邊界，不讓單筆外部故障破壞其他有效資料。
 - **失敗降級與真正的錯誤紀錄**：可預期的檢索失敗或無命中時，保留其他已取得且合格的證據；全部無證據時以原始 query 正常聊天，明示未取得本輪外部證據。快取寫入失敗不應捨棄已取得的有效正文。程式自身 bug 不得吞掉或當成正常無結果；需記錄並按既有錯誤處理受控終止。後端使用 logging 的例外紀錄（如 `logger.exception()`）保存真正失敗階段、例外型別、完整 traceback、關聯請求 ID 及必要診斷；可預期的 HTTP 狀態也要留下階段與原因。前端僅顯示安全且具體的錯誤摘要，日誌遮罩金鑰、敏感查詢、URL token 等，不將 traceback 或機密傳到瀏覽器。禁止用通用「Gemini 回應失敗」涵蓋所有例外。
+
+### 進階檢索設定、查詢診斷及 Playwright 備援（2026-11-27 新增，強制實作）
+
+**本節是既有檢索規格的具體化與回歸修正，不是要另建網站。** 保留原有雙 Checkbox、NDJSON、歷史、Excel 選用與安全規則；凡前文對搜尋輪數、候選量、排序或瀏覽器備援有較籠統的描述，以本節為準。先讀實際既有程式，再確認所用套件版本；不可將以下參考案例當成每份專案必然具有的 bug 或已完成修正的證明。
+
+#### 1. 先定位搜尋失敗的階段，不以 DuckDuckGo 網頁結果推論 DDGS 故障原因
+
+- 參考實際 `ollama_flask_search.zip` 中的 `retrieval.py`：DDGS 搜尋 `max_results=20`、正文最多處理前 20 個去重候選、最多 8 個合格來源、網路門檻 0.5、token 涵蓋率門檻 0.2、網路 context 4500 字元、搜尋兩輪、每個 query 最多三次嘗試。舊程式只在第一次候選不足 3 筆或搜尋失敗時嘗試 token 串接補查，沒有在「候選很多、正文取得失敗／有效證據不足」時再次補查；也先按 raw BM25 排序而非綜合分數。這些行為均須修正並測試。實際最終採用來源可能少於 8 筆或為零，不能把候選上限當作實際引用數。
+- `ddgs==9.16.1` 是多搜尋引擎聚合套件，不等於瀏覽器上的 DuckDuckGo 網站。該版本文件列出 `text(query, region='us-en', safesearch='moderate', timelimit=None, max_results=10, page=1, backend='auto')` 等參數（實際以安裝版本的介面為準）。原案例只傳 query 與 max_results，沒有明確選擇地區、引擎及搜尋期間；因此瀏覽器與 DDGS 的引擎、地區、語言、搜尋結果及網路條件可能不同。不能未經診斷便認定 DDGS 有固定字數限制、配額用完或被封鎖。文件：https://pypi.org/project/ddgs/9.16.1/ 。
+- 分開記錄 `search_failed`（DDGS 例外）、`search_empty`（成功回傳空清單）、`candidate_invalid`／`duplicate`、`fetch_failed`、`no_body`、`below_coverage`、`below_relevance`、`budget_excluded`、`deadline_exceeded`、`used`。DDGS 搜尋成功但 403／429／JS 空頁、正文太短、相關性不足、context 預算不足是不同問題；不得統稱「DDGS 找不到資料」。逐查詢顯示原始候選數、有效去重候選數、實際擷取數、有效正文數、段落數、通過門檻頁數與真正送入模型頁數，明示未處理的候選與原因；不暴露機密 URL 或金鑰。
+
+#### 2. 搜尋詞整理、引擎／地區選擇與補查
+
+- 同時保留 `original_query`（完整使用者提問，用於聊天與 history）、`search_query`（實際送 DDGS 的搜尋詞）、`ranking_query`（同一問題的核心檢索意圖，用於所有候選正文評分）、`attempted_queries`（實際查詢紀錄）。搜尋詞優先使用核心人名、地名、專有名詞、事件、時間及必要限定詞。短而明確的問題原樣搜尋；長問題、包含格式／回答要求、多輪追問或多個子問題時，先整理為可獨立查詢的核心詞組，保留否定與必要條件；必要時使用少量近期歷史補足指涉，不把整份聊天、Excel、system instruction 或秘密送到 DDGS。採簡單可解釋的 Python 規則，必要時才用原有文字模型進行一次受控查詢改寫；若使用額外模型呼叫，顯示用途、驗證輸出，失敗可退回原始查詢，不得偷偷更換模型。
+- 提供 `query_mode=auto|original|manual`：auto 為預設（短問題原樣、長問題整理）；original 用完整本輪問題；manual 使用者可自行填寫網路搜尋詞，例如瀏覽器中已成功的關鍵詞。manual 空白時受控提示或回到 auto（明示），不改寫原始聊天問題。介面顯示實際送出的詞及字元長度。`WEB_QUERY_SOFT_MAX_CHARS=160` 是教學用的長查詢整理觸發值，不是 DDGS 官方上限；不得直接把原始句子切到第 160 字、截掉人名或日期，長度未超過也可能需要整理。另有後端防濫用的輸入長度上限，超限回傳清楚的驗證錯誤而非靜默截斷。不得聲稱已證實某特定長度就是 DDGS 上游限制。
+- 搜尋類型提供 `auto`（依意圖選 text/news）、`text`、`news`；不因問題中有「新聞」字樣就永遠只查 news。明確選擇 text/news 時不得私下切換。`backend=auto` 預設，可由網頁選取安裝版本實際支援的引擎，如 `duckduckgo`（用於與 DuckDuckGo 網頁對照）、`bing`、`brave`、`google` 等，依 text/news 各自允許清單驗證；不得把不支援的引擎當成可用。預設臺灣語系 `tw-tzh`（依安裝版本核對），可選 `wt-wt`、`us-en`、`jp-jp` 等受支援值；明列實際送出的 region、backend、safesearch、timelimit（不限／日／週／月／年，依 SDK 支援）。固定適合高中教學的 safesearch=moderate；不提供任意 proxy 或 URL 設定。若使用者明確固定引擎，不可偷偷切換；auto 模式按 SDK 能力有限補查，記錄實際可知的引擎（未知標 unknown）。
+- 搜尋 → 去重 → 正文擷取 → 評分 → 檢查合格證據是否足夠 → 必要時補查；不是只檢查候選是否少於某數。候選過少、全部／多數正文失敗、合格頁少或關鍵面向缺口、原始詞搜尋失敗時，依原因採核心詞、別名、簡化問句或未涵蓋的子題，去重且限制輪數與總候選量，保留成功候選。達上限仍無證據就明示；不得自動降低門檻、將摘要當正文或用無關來源填滿。比較搜尋詞前後，使用同一 ranking_query 在合併後的正文集合重新計算相關性，避免各輪分數不可比。manual 模式可補查但不替換使用者手動詞的第一輪，所有變體可見；關閉補查時只執行一輪。
+- README 提供簡短、可在相同 Python／Windows 環境操作的 DDGS 診斷：以相同實際 query、region、backend、text/news、max_results、timelimit 比較簡短已知詞與問題原文；記錄 DDGS 版本、結果數、錯誤類型、耗時及是否快取，不因一次失敗推定所有搜尋引擎異常。可在進階面板直接調整這些設定後重新送出問題，不另要求學生修改 Python。
+
+#### 3. 明確且可調的評分與排序
+
+- Excel 保持 BM25L 原始分數、`TOP_K=3`、`MIN_BM25_SCORE=0.1` 與至少一個有效 token 交集；原始分數不是 0–1 的機率。調整 Top-K 或分數門檻只影響查詢，不必重建 Excel 索引；索引 fingerprint 只納入真正影響語料與索引的設定。空語料及 ndarray 防錯仍適用。
+- 網頁以實際有效正文 chunks（預設 1200 字元、步長 900，可調）建立 BM25L，對 `ranking_query` 斷詞。使用同一個 tokenizer，去除空白、標點及可辨識的無關問句格式詞，不誤刪人名、數字或關鍵條件。計算 `raw_bm25`、`normalized_bm25 = raw_bm25 / max_raw_bm25`（最高有限正分才可除，否則為 0）、`coverage = len(set(query_tokens) & set(chunk_tokens)) / len(set(query_tokens))`；空 query 直接回報無可用詞。令 `relevance = w * normalized_bm25 + (1-w) * coverage`，`w=0.65`，保留 `WEB_MIN_COVERAGE=0.20`、`WEB_MIN_RELEVANCE=0.50`。實際採用必須有有效 token 交集、coverage 達標、relevance 達標、有效正文；浮點分數須有限且以 Python 原生數值序列化。正規化只用於本輪同一候選集合，最高分不代表絕對相關，需搭配 coverage；不是語意相似度機率或可信度保證。
+- **先計算所有有效段落的綜合分數，再依 relevance 降冪排序、按正規化 URL 去重、選取各頁最佳合格段落**；不可仍用 raw BM25 排序或先截到前 N 筆再計算綜合分數。使用明確 tie-break（coverage、raw BM25、候選順序），兼顧來源品質與多樣性，必要時同一頁補入相關段落但不重複計數。若 context 不足，依剩餘預算放入實際有用且非空的正文片段，區分合格來源數與最終使用數。`used_count`、來源 ID、網址與擷取時間由實際納入的結構化 items 生成，不用搜尋 Prompt 中的字串次數估算；不得將只剩標題的片段算成有效證據。
+- 逐頁（或最佳段落）顯示 raw BM25、normalized BM25、coverage、relevance、匹配詞（安全摘要）、門檻、淘汰原因；可收合，不要求模型額外產生這些數字。相關性與可信度仍分開。調低門檻可能增加噪音，調高可能無結果，UI 說明但不替使用者變更門檻。
+
+#### 4. Requests 優先、Playwright 作真正可用的正文擷取備援
+
+- 在 `requirements.txt` 新增 `playwright`（版本依原 Python 環境與相依性實測，保留其他既有版本），以 Chromium headless 作備援。首次安裝套件後提供 `python -m playwright install chromium`；正常啟動仍只需 `python app.py`，不另啟瀏覽器服務。未安裝瀏覽器、系統依賴不足或初始化失敗時，Flask 與 Requests 仍可用；畫面顯示 `browser_unavailable` 與安裝指令，不得假裝已成功執行 Playwright。官方文件：https://playwright.dev/python/docs/library 、https://playwright.dev/python/docs/network 。
+- 提供 `fetch_mode=requests|auto|playwright`，預設 auto：先查有效快取及以 Requests 擷取公開 HTML，僅當可合理辨識為 JS 渲染頁、正文過短／無正文、可恢復的 HTML 擷取問題時，用 Playwright 載入同一安全 URL，等待 DOM 或已知正文元素（有界 timeout），擷取渲染後的可見正文，沿用相同清理、分段、評分流程。requests 模式不啟動瀏覽器；playwright 模式對允許的公開頁直接使用瀏覽器（仍受安全規則、快取、預算限制）。Requests 的 401／403／429、CAPTCHA、付費牆、登入限制或 SSRF 拒絕不作繞過理由，遵守 Retry-After 並改用其他合法候選。Playwright 只能改善動態正文擷取，不能保證 DDGS 搜尋候選增加。PDF／非 HTML 不用假正文，不要求新增 PDF 解析器。
+- 在有界 worker 中懶初始化 Chromium，僅在需要時開啟，單輪可重用 browser，但各網頁使用隔離的 context/page，並於 finally 關閉 context、page、browser；不要每次候選都重啟 Chromium。限制並行、導航、子資源、下載、頁面大小、總網路時間，禁止使用學生登入狀態、瀏覽器既有 profile、任意下載、權限授予與敏感資料。不得用 `--no-sandbox` 等方式無聲放寬安全性；不使用 stealth 或 CAPTCHA 繞過。
+- **瀏覽器安全不得弱於 Requests。** 保留 Requests 既有逐跳驗證及 DNS rebinding 防護；Playwright 的主頁、redirect、iframe、XHR/fetch、WebSocket、子資源及 popup 均須受公開 HTTP(S) 與實際目的地驗證政策約束。以 context-level routing、阻擋 service workers、非必要子資源與新頁面，配合可信且會固定／驗證實際公開 IP 的受控網路出口或等效隔離；單靠 route handler 或先 DNS 查詢並不足以防 redirect/DNS rebinding。阻擋內網／metadata／loopback／私有網段、任意 proxy、file 等危險 scheme。未能落實出口安全或瀏覽器資源限制時，必須停用該備援並明示原因，保留 Requests 正常運作；不可提供不安全的瀏覽器模式。開發者須驗證實際可用的安全方案並在 README 記錄，不可留下只有 TODO 的功能。
+- 每個候選記錄 `fetch_method=requests|playwright|cache`、HTTP 狀態、嘗試次數、擷取耗時、正文長度、失敗與 fallback 原因。成功擷取的真實最終 URL 與原始候選 URL 分開保留，引用有效最終 URL；快取保留真正擷取時間、方法及有效期限，cache hit 不把本輪時間冒充擷取時間。Requests 或 Playwright 失敗不得覆寫先前有效正文。只有 DDGS Checkbox 啟用才允許這些外部呼叫；不因開啟 Accordion 而啟動瀏覽器。
+
+#### 5. 網頁 Accordion：參數直接生效，不必改 Python
+
+在原本雙 Checkbox 附近增加預設收合的原生 `<details><summary>進階檢索設定</summary>`，使用數值欄位、下拉選單與 Checkbox；區分 Excel、網路搜尋、相關性、網頁擷取及快取。基本畫面保持簡潔。下表是兩版本一致的教學預設（可在 UI 調整），不是第三方套件限制；如原始環境有明確資源限制，須明示實際值及原因。以下所有參數都必須端對端生效，不得僅顯示在 UI。
+
+| 設定（後端欄位） | 預設值 | 建議可調範圍／用途 |
+|---|---:|---|
+| `TOP_K` | 3 | 1–30，Excel 採用上限 |
+| `MIN_BM25_SCORE` | 0.1 | 有限非負數，Excel raw BM25 門檻 |
+| `MAX_CONTEXT_CHARS` | 4500 | 500–30000，Excel 證據字元 |
+| `WEB_CANDIDATE_LIMIT` | 20 | 1–100，每輪 DDGS 候選上限 |
+| `WEB_TOTAL_CANDIDATE_LIMIT` | 40 | 1–200，本輪累計唯一候選擷取上限 |
+| `WEB_MAX_SOURCES` | 8 | 1–30，合格網頁來源上限（實際可為 0） |
+| `WEB_MIN_RELEVANCE` | 0.5 | 0–1，網頁綜合分數門檻 |
+| `WEB_MIN_COVERAGE` | 0.2 | 0–1，query token 涵蓋率門檻 |
+| `WEB_BM25_WEIGHT` | 0.65 | 0–1，coverage 權重自動為 1-w |
+| `WEB_QUERY_MODE` | auto | auto/original/manual，manual 可輸入搜尋詞 |
+| `WEB_QUERY_SOFT_MAX_CHARS` | 160 | 40–500，整理長查詢的軟性觸發值 |
+| `WEB_SEARCH_TYPE` | auto | auto/text/news |
+| `WEB_REGION` | tw-tzh | 依安裝版本允許清單 |
+| `WEB_BACKEND` | auto | 依 search type 與版本允許清單 |
+| `WEB_TIMELIMIT` | 不限 | 不限、d、w、m、y（依版本支援） |
+| `WEB_MAX_SEARCH_ROUNDS` | 2 | 1–5，含首次；1 即不補查 |
+| `WEB_MAX_SEARCH_ATTEMPTS` | 3 | 1–5，每個 query 總嘗試 |
+| `WEB_SEARCH_TIMEOUT` | 10 秒 | 2–60 秒，DDGS 呼叫逾時 |
+| `WEB_PAGE_TIMEOUT` | 10 秒 | 2–60 秒，Requests 單頁網路逾時 |
+| `WEB_MAX_PAGE_ATTEMPTS` | 3 | 1–5，單頁有限嘗試 |
+| `WEB_FETCH_MODE` | auto | requests/auto/playwright |
+| `WEB_PLAYWRIGHT_TIMEOUT` | 20 秒 | 5–60 秒，瀏覽器導航及正文等待合計 |
+| `WEB_MAX_BROWSER_PAGES` | 5 | 0–20，本輪瀏覽器頁面數上限 |
+| `WEB_FETCH_CONCURRENCY` | 2 | 1–5，有界擷取並行 |
+| `WEB_DEADLINE_SECONDS` | 120 秒 | 10–600 秒，僅網路檢索，不限制模型生成 |
+| `WEB_CHUNK_SIZE` / `WEB_CHUNK_STRIDE` | 1200 / 900 | 100–4000；步長須為 1 至 chunk size |
+| `MAX_WEB_CONTEXT_CHARS` | 4500 | 500–30000，網路證據字元 |
+| `MAX_TOTAL_CONTEXT_CHARS` | 9000 | 500–60000，兩來源實際合計上限 |
+| `WEB_FORCE_REFRESH` | false | 本輪略過查詢與頁面有效快取，重新擷取 |
+
+- 保留原搜尋快取 TTL（列表 1 小時、一般頁 7 天、新聞 1 天），可在進階快取區顯示或在安全範圍內調整。提供「恢復預設」按鈕，只重設進階檢索欄位，不清除歷史或知識庫。若要保存進階偏好，使用不含搜尋詞／金鑰的 localStorage，讀取時仍驗證；本輪 force refresh 預設 false，不能因先前勾選永久偷偷重抓。兩種檢索未勾選時其設定不觸發相關呼叫。
+- `POST /api/chat/stream` 保留 `message`、`use_retrieval`、`use_web_search`、原有 `force_refresh`（若存在），新增選用 `retrieval_settings` JSON 物件，內含上表欄位（採固定 schema）；缺少欄位套後端預設，舊 Client 完全相容。布林值、整數、有限浮點數、enum、上下界、總預算及 chunk 交叉條件全部由後端驗證；拒絕 NaN/Infinity、字串冒充數字、未知欄位、任意網址／proxy、超量請求，回傳具體 400 錯誤。不讓前端任意改全域常數，不以 `bool('false')` 解析；舊 force_refresh 與新設定衝突時明確驗證或以新欄位優先並文件化。
+- 每輪送出時建立不可變設定快照，從 UI → JSON → Flask 驗證 → DDGS SDK 呼叫／擷取／BM25 評分／context 組裝真正傳遞。編輯欄位、收合 Accordion 不會改變執行中請求，也不直接發出檢索或模型呼叫。整體 deadline 只限制網路檢索（含 DDGS、重試、Requests、Playwright），各階段使用剩餘時間、到期停止新任務並保留已取得的合格證據；單純 socket timeout 不等於硬性總期限，如 SDK 有不可中斷工作須明示限制或有界隔離。模型生成、歷史、NDJSON 不因網路 deadline 被額外限制。不得在每次改 Top-K 或門檻時重建索引。
+- 快取鍵須使用**實際**搜尋詞、search type、region、backend、safesearch、timelimit、page、max_results 及搜尋版本；候選 20 改 50 不得仍讀取只含 20 筆的舊清單。正文快取須保留擷取方法與版本；明確指定 playwright 且要比較擷取方法時不得用 Requests 的舊結果假裝瀏覽器已執行（可標明 cache 方法或強制刷新）。chunk/token 快取依正文、chunk size/stride、tokenizer 版本失效；門檻、權重改變只重算相關性。force refresh 略過搜尋及正文快取並進行實際重新擷取，不將條件式 304 冒充全新正文；普通過期重驗證仍可用 ETag/304。大型搜尋列表／正文／tokens 超過 Excel 單格限制時分列存放，不寫截斷 JSON。快取命中必須保持來源實際擷取日期與方法。
+
+#### 6. 檢索進度與每輪診斷 Accordion
+
+- 在每則回答下方保留「本輪檢索狀態」及實際使用來源連結；另增加預設收合的「檢索詳細資訊」，摘要始終顯示 DDGS 候選／成功擷取／合格來源／實際使用數，展開才顯示實際 query、長度、引擎、region、各輪補查、快取、Requests／Playwright 方法、每頁分數、淘汰原因與耗時。例：候選 20、有效去重 17、正文成功 6、合格 3、context 採用 2（示意數字，不得固定顯示）。若 0 候選明示搜尋失敗或空結果；若候選多但正文為 0，明示擷取失敗；若正文有但分數未達，明示實際門檻與拒收原因。達 deadline 的未擷取候選不能算成 HTTP 失敗。
+- 使用原 NDJSON `retrieval_status` 傳真實搜尋開始、每輪候選、擷取／備援、排名、補查及完成摘要；同一 query/url 以穩定 key 更新既有列，不因重試洗版，詳細面板可捲動且有合理資料量上限。若使用背景 worker 擷取，所有事件在原串流生成器以安全方式交付，不引入 SSE 或通用 Job 系統，不重複提交模型。只有 model_stream 才可標為模型錯誤；Playwright 失敗應標 `browser_fetch` 等明確階段。成功寫入 history.json 時一併保存本輪有效設定、必要的安全診斷摘要及真實來源；重新整理後還原，不重跑搜尋；舊歷史缺欄可正常顯示未知。不要把診斷中的網頁正文、秘密、完整 traceback 或不必要敏感查詢加入模型訊息或公開日誌。
+
+#### 7. 新增回歸驗收（必須實際執行，不能只產生 UI）
+
+| 測試情境 | 驗收結果 |
+|---|---|
+| DDGS 有候選但正文全失敗／全部低於門檻 | 依原因觸發有限補查；保留成功證據、不同失敗階段明確顯示；到上限正常降級 |
+| 長中文問句、短詞、手動詞、多輪指涉、時間與專名 | 核對實際 DDGS payload 與 ranking_query，無粗暴截斷、原始聊天不變；manual 優先；不同搜尋型別支援的 backend 正確 |
+| raw BM25 與綜合分數順序相反 | 依綜合 relevance 排序、URL 去重，coverage／relevance 邊界、零分、ndarray 與空集合正常；不把摘要當正文 |
+| Requests 已有正文、JS 動態頁、瀏覽器缺失、403/429/CAPTCHA | 前者不啟動 browser，JS fixture 真正由 Playwright 渲染出正文；缺失明示並保留 Requests；不繞過限制，不冒稱成功 |
+| 瀏覽器主頁、redirect、子資源、WebSocket 嘗試內網或 DNS rebinding | 外部頁不接觸受保護目標；用隔離 fixture 驗證，不安全時 fail closed；資源／時間上限、瀏覽器 cleanup 及取消有效 |
+| UI 修改候選 20→40、coverage 0.2→0.4、backend、region、chunk size、fetch mode | 實際呼叫、排序、擷取與 cache key 確實改變；不是只驗證 UI 或 JSON；Excel query 門檻變更不重建索引 |
+| 同時兩輪不同設定、途中修改表單、無效型別／NaN、舊 API | 本輪設定隔離、非法設定受控 400、舊請求相容，收合／刷新不造成額外網路請求 |
+| 快取與來源 | 不同搜尋參數不錯用候選；新 ranking_query 重算；force refresh 真正重新擷取；擷取時間不變造；context 排除不計入 used |
+| 無 Excel／Excel-only／純聊天、原模型串流與歷史恢復 | 保留原流程；未勾選 DDGS 時 DDGS、Requests 與 Playwright 呼叫數均為零；舊紀錄正常 |
+
+- README 明列進階設定、公式、各階段診斷方式、瀏覽器一次性安裝及故障排除。至少用真正 rank-bm25/NumPy、Flask test client、模擬 DDGS/HTTP、受控 JS fixture、前端設定端對端測試；外部服務可 mock，但不可 mock 掉實際被測排序、快取、驗證或 UI 資料流。若無法安裝 Chromium、沒有安全網路出口、無法執行 Windows／DDGS／模型 Live 測試，要列出實際未驗證項目與可操作驗證指令，不把 mock、靜態檢查或 Playwright import 成功冒稱已完成真實網頁擷取。保持小幅修改、重跑原有 regression suite，交付完整 ZIP。
+
 
 ## 七、雙 Checkbox、Gemini 多輪聊天與檢索增強 Prompt
 
@@ -178,15 +274,16 @@
 
 ## 十、Windows CMD：延續上一階段，仍然只用 `python app.py`
 
-升級完成後的 Windows 啟動入口仍只有 `python app.py`（除了第一次安裝新增依賴與必要的 API／服務設定），不能新增獨立的索引啟動指令。請保留上一階段原本的 `.env`／`GEMINI_API_KEY` 設定方式，不要求學生換成新的金鑰格式；DDGS 不需要額外搜尋金鑰。第一次下載**更新後的 BM25 + DDGS 專案**，先在解壓縮的 `gemini_flask` 目錄安裝新增的套件：
+升級完成後的 Windows 啟動入口仍只有 `python app.py`（除了第一次安裝新增依賴與必要的 API／服務設定），不能新增獨立的索引啟動指令。請保留上一階段原本的 `.env`／`GEMINI_API_KEY` 設定方式，不要求學生換成新的金鑰格式；DDGS 不需要額外搜尋金鑰。第一次下載**更新後的 BM25 + DDGS + Playwright 專案**，先在解壓縮的 `gemini_flask` 目錄安裝新增的套件：
 
 ```bat
 cd gemini_flask
 python -m pip install -r requirements.txt
+python -m playwright install chromium
 python app.py
 ```
 
-若是沿用原本專案直接覆蓋更新，且已裝好所有依賴，之後在 `gemini_flask` 目錄**只需**：
+若是沿用原本專案直接覆蓋更新，且已裝好所有依賴及 Chromium，之後在 `gemini_flask` 目錄**只需**：
 
 ```bat
 python app.py
@@ -198,4 +295,4 @@ python app.py
 
 完成後，請在回覆中明確顯示 ZIP 下載連結、Windows CMD 初次安裝新增依賴的指令、之後只需要 `python app.py` 的啟動方式、網站網址、Excel 放置位置、索引自動更新方式、雙 Checkbox 四種模式、網路快取及 DDGS 故障排除，以及真實模型／網路與模擬測試的區別。
 
-**本輪交付格式**：只要可讀取第一階段 Flask 專案，不論有無 `.xlsx`，請直接產出完整且可下載的 `gemini_flask_BM25.zip`（實際產物的根資料夾維持 `gemini_flask/`），不要只給程式片段、要求手動合併，或額外要求我輸入工作指令。最後回覆直接附 Windows CMD 首次安裝與 `python app.py` 指令、網站網址，以及 `history.json` 由舊版移至新版的方式、`.env` 安全移轉方式與雙 Checkbox 操作說明。
+**本輪交付格式**：只要可讀取第一階段 Flask 專案，不論有無 `.xlsx`，請直接產出完整且可下載的 `gemini_flask_BM25.zip`（實際產物的根資料夾維持 `gemini_flask/`），不要只給程式片段、要求手動合併，或額外要求我輸入工作指令。最後回覆直接附 Windows CMD 首次安裝（含 `python -m playwright install chromium`）與 `python app.py` 指令、網站網址，以及 `history.json` 由舊版移至新版的方式、`.env` 安全移轉方式與雙 Checkbox 操作說明。
