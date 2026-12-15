@@ -1,0 +1,8 @@
+instrument,name_zh,name_en,concert_to_written,written_to_concert_diatonic,written_min_midi,written_max_midi,clef,midi_program,source
+piano,鋼琴,Piano,0,0,21,108,grand,0,https://orchestralibrary.com/reftables/rang.html
+clarinet_bb,降B調單簧管,Bb Clarinet,2,-1,52,96,treble,71,https://orchestralibrary.com/reftables/rang.html
+oboe,雙簧管,Oboe,0,0,58,93,treble,68,https://orchestralibrary.com/reftables/rang.html
+flute,長笛,Flute,0,0,60,98,treble,73,https://orchestralibrary.com/reftables/rang.html
+trumpet_bb,降B調小號,Bb Trumpet,2,-1,54,84,treble,56,https://orchestralibrary.com/reftables/rang.html
+alto_sax_eb,降E調中音薩克斯風,Eb Alto Saxophone,9,-5,58,91,treble,65,https://orchestralibrary.com/reftables/rang.html
+horn_f,F調法國號,F Horn,7,-4,35,84,treble,60,https://orchestralibrary.com/reftables/rang.html
